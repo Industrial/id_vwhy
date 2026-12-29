@@ -47,7 +47,7 @@ in {
     # coverage.toml's `min`. id_vcov comes from its flake, at a release tag.
     coverage.exec = ''
       set -euo pipefail
-      cargo llvm-cov --locked --features test-support --no-report
+      cargo llvm-cov --locked --no-report
       cargo llvm-cov report --no-default-ignore-filename-regex \
         --ignore-filename-regex '/rustc/|/\.cargo/(registry|git)/|/nix/store/' \
         --lcov --output-path target/cov.lcov
