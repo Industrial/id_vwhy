@@ -1,0 +1,160 @@
+name: Publish
+# On a tag vX.Y.Z pushed to this repository (by equilibrium after its release pull
+# request merged, or by a person):
+#
+#   verify     the tag equals Cargo.toml's version (equilibrium's release pull request
+#              writes it there before tagging, Industrial/equilibrium#13)
+#   release    the GitHub Release for the tag, notes from CHANGELOG.md's section for
+#              the version (else GitHub's generated notes); nothing if it exists
+#   build      the flake-built binary (vwhy), built twice (reproducible), the .crate,
+#              a CycloneDX SBOM, and build provenance for the binary and the
+#              .crate (actions/attest-build-provenance); all attached to the release
+#   publish    cargo publish through crates.io Trusted Publishing (GitHub OIDC,
+#              no stored secret). Only the very first publish of the crate used
+#              a token, because Trusted Publishing is configured on an existing
+#              crate; CARGO_REGISTRY_TOKEN is the fallback while it is set.
+#
+# Tags are not signed (owner, 2026-12-22): equilibrium tags its own release commits.
+# workflow_dispatch with dry_run runs everything but the upload to crates.io.
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to (re)publish, e.g. v0.1.0"
+        required: true
+      dry_run:
+        description: "Dry run: cargo publish --dry-run, nothing uploaded"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: The tag is Cargo.toml's version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::$TAG is not Cargo.toml's version v$version"
+            exit 1
+          fi
+
+  release:
+    needs: verify
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: The GitHub Release for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is released already"; exit 0
+          fi
+          version="${TAG#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[?" v "(\\]| |$)" { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md 2>/dev/null || true
+          if [ -s notes.md ]; then
+            gh release create "$TAG" --verify-tag --title "id_vwhy $version" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" --verify-tag --title "id_vwhy $version" --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
+
+  build:
+    needs: [verify, release]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.release.result != 'failure' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: cachix/install-nix-action@v31
+      - name: Binary, built twice (fails if the outputs differ)
+        run: |
+          nix build .#default -L
+          nix build .#default --rebuild -L
+          mkdir -p dist
+          cp result/bin/vwhy "dist/id_vwhy-$TAG-x86_64-linux"
+      - name: .crate and SBOM
+        run: |
+          nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#cargo-cyclonedx --command bash -c '
+            cargo package --locked
+            cp target/package/id_vwhy-*.crate dist/
+            cargo cyclonedx --format json --override-filename id_vwhy.cdx
+            cp id_vwhy.cdx.json "dist/id_vwhy-$TAG.cdx.json"
+          '
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/id_vwhy-*
+            dist/id_vwhy-*.crate
+      - uses: actions/attest-sbom@v2
+        with:
+          subject-path: dist/id_vwhy-*
+          sbom-path: dist/id_vwhy-${{ env.TAG }}.cdx.json
+      - name: Attach to the release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  publish:
+    needs: [verify, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: cachix/install-nix-action@v31
+      - name: crates.io token through Trusted Publishing (OIDC)
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+        continue-on-error: true
+      - name: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::notice::no crates.io credentials: the owner has not published the crate or set up Trusted Publishing yet"
+            exit 0
+          fi
+          nix shell nixpkgs#cargo nixpkgs#rustc --command bash -c '
+            version=$(sed -n "s/^version = \"\(.*\)\"/\1/p" Cargo.toml | head -1)
+            if [ -z "$DRY_RUN" ] && curl -fsS -A "id_vwhy-publish (github.com/Industrial/id_vwhy)" "https://crates.io/api/v1/crates/id_vwhy/$version" >/dev/null 2>&1; then
+              echo "id_vwhy $version is already on crates.io"; exit 0
+            fi
+            cargo publish --locked $DRY_RUN
+          '

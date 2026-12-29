@@ -1,0 +1,5 @@
+# The coverage gate: `id_vcov check` fails under this share of counted lines.
+# It may only rise. There is no way to exclude anything, here or anywhere.
+# 0 at extraction from nixos-dotfiles (2026-12-28): coverage is reported, not
+# yet enforced.
+min = 0

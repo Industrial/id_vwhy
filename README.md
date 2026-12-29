@@ -1,4 +1,6 @@
-# vwhy
+# id_vwhy
+
+Crate `id_vwhy`, binary `vwhy` (formerly `rust/tools/vwhy` in Industrial/nixos-dotfiles).
 
 Why one Nix store path depends on another, and what a closure's size is made
 of, read straight from the store database. It replaces `nix why-depends` and

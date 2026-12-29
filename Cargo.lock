@@ -640,6 +640,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "id_vdiff"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83a47f9e39a4117a70cadf288dad25453d4ff3f1fd4e4bdcf5302912c178f7df"
+dependencies = [
+ "id_effect",
+ "id_effect_cli",
+ "id_vstore",
+ "rusqlite",
+ "serde_json",
+ "voltaic-diag 0.3.0",
+ "voltaic-driver 0.3.0",
+]
+
+[[package]]
+name = "id_vstore"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b55aac034a193e6dff04ed7c15e70477ddf8263ea0c0a0b484a9f6229d788f47"
+dependencies = [
+ "base64",
+ "bytes",
+ "ed25519-dalek",
+ "id_effect",
+ "rusqlite",
+ "sha2",
+ "tokio",
+ "voltaic-diag 3.1.0",
+ "voltaic-driver 3.1.0",
+]
+
+[[package]]
+name = "id_vwhy"
+version = "0.1.0"
+dependencies = [
+ "id_effect",
+ "id_effect_cli",
+ "id_vdiff",
+ "id_vstore",
+ "rusqlite",
+ "serde_json",
+ "voltaic-diag 3.1.0",
+ "voltaic-driver 3.1.0",
+]
+
+[[package]]
 name = "is_ci"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -811,21 +857,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys",
-]
-
-[[package]]
-name = "nix-store-core"
-version = "0.1.0"
-dependencies = [
- "base64",
- "bytes",
- "ed25519-dalek",
- "id_effect",
- "rusqlite",
- "sha2",
- "tokio",
- "voltaic-diag 3.1.0",
- "voltaic-driver 3.1.0",
 ]
 
 [[package]]
@@ -1317,19 +1348,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
-name = "vdiff"
-version = "0.1.0"
-dependencies = [
- "id_effect",
- "id_effect_cli",
- "nix-store-core",
- "rusqlite",
- "serde_json",
- "voltaic-diag 0.3.0",
- "voltaic-driver 0.3.0",
-]
-
-[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1491,20 +1509,6 @@ dependencies = [
  "voltaic-ast 3.1.0",
  "voltaic-diag 3.1.0",
  "voltaic-lexer 3.1.0",
-]
-
-[[package]]
-name = "vwhy"
-version = "0.1.0"
-dependencies = [
- "id_effect",
- "id_effect_cli",
- "nix-store-core",
- "rusqlite",
- "serde_json",
- "vdiff",
- "voltaic-diag 3.1.0",
- "voltaic-driver 3.1.0",
 ]
 
 [[package]]

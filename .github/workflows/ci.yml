@@ -1,0 +1,59 @@
+name: CI
+# The gate, on every push to main and every pull request:
+#   devenv     fmt, clippy -D warnings, tests, cargo package (devenv.nix `check`)
+#   flake      nix flake check: the package with its tests, in the Nix sandbox
+#   reproduce  the package built twice; any difference between the two fails
+#   gitleaks   no secrets anywhere in history
+#   coverage   devenv.nix `coverage`: cargo llvm-cov, then id_vcov check against
+#              coverage.toml (reported; not a required check)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  devenv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      # The nixpkgs of flake.lock, not whatever the registry says today: that one may
+      # have to build devenv, and may fail to.
+      - run: nix profile install --inputs-from . nixpkgs#devenv
+      - run: devenv shell -- check
+  flake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: git ls-files -z "*.nix" | xargs -0 nix run nixpkgs#alejandra -- --check --quiet
+      - run: nix flake check -L
+  reproduce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Build
+        run: nix build .#default -L
+      - name: Rebuild and compare (fails if the outputs differ)
+        run: nix build .#default --rebuild -L
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: cachix/install-nix-action@v31
+      - run: nix run nixpkgs#gitleaks -- git --redact --no-banner .
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix profile install --inputs-from . nixpkgs#devenv
+      - run: devenv shell -- coverage
