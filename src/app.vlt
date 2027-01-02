@@ -6,20 +6,21 @@
 --
 -- The program is one effect: resolve the arguments, read the closure graph
 -- (two concurrent reads, `store`), answer (`graph`, pure), render (`render`),
--- write. `main_code` runs it under id_effect_cli's `run_main` (exit 0, 1 on a
--- typed failure, 101 on a defect, 130 on Ctrl-C), as the root fiber's child,
--- because the parallel reads want the runtime's executor.
+-- write. `main_code` runs it under id_effect_cli's `main_code` (exit 0, 1 on a
+-- typed failure, 101 on a defect, 130 on Ctrl-C), on the runtime's executor,
+-- because the parallel reads want it.
 
 import std::io::Write
 import std::process::{Command, Stdio}
 
-import id_effect::{Effect, HNil, effect, suspend}
+import id_effect::{Effect, HNil, from_result, suspend}
+import id_effect_cli::{Failed, Invocation}
 import nix_store_core::db
 
 import crate::graph::{Graph, chain_count, shortest, tree}
 import crate::render::{Answer, answers_json, answers_text, ranked, row_text, top_json, top_text}
 import crate::store::WhyError::{Independent, Output, Tui, Usage}
-import crate::store::{Target, WhyError, closure_graph, lifted, matches, resolve, target_of}
+import crate::store::{Target, WhyError, closure_graph, matches, resolve, target_of}
 
 pub const USAGE : &str = "usage: vwhy [--json] [--all] [--db PATH] <package> <dependency>\n       vwhy --top [--json] [--sort unique|own] [--limit N] [--db PATH] <path>\n       vwhy --tui [--db PATH] <path>"
 
@@ -211,46 +212,30 @@ run_plan o plan =
   | plan is Why package target =
     query       = o.targets[1].clone ()
     (all, json) = (o.all, o.json)
-    (closure_graph db_path package).flat_map (move \g -> suspend $ move \-> lifted $ (why_text (&g) (&target) (&query) all json).and_then write_out)
-  | plan is Top root           = (closure_graph db_path root).flat_map (move \g -> suspend $ move \-> lifted $ write_out $ top_out (&g) $ &o)
-  | plan is Browse root        = (closure_graph (db_path.clone ()) root).flat_map (move \g -> suspend $ move \-> lifted $ browse g db_path)
+    (closure_graph db_path package).flat_map (move \g -> suspend $ move \-> from_result $ (why_text (&g) (&target) (&query) all json).and_then write_out)
+  | plan is Top root           = (closure_graph db_path root).flat_map (move \g -> suspend $ move \-> from_result $ write_out $ top_out (&g) $ &o)
+  | plan is Browse root        = (closure_graph (db_path.clone ()) root).flat_map (move \g -> suspend $ move \-> from_result $ browse g db_path)
 
 -- Check the arguments, then run the plan.
 pub program : Options -> Effect () WhyError HNil
 program o =
   checked = o.clone ()
-  (suspend $ move \-> lifted $ plan_of $ &checked).flat_map (move \plan -> run_plan o plan)
+  (suspend $ move \-> from_result $ plan_of $ &checked).flat_map (move \plan -> run_plan o plan)
 
--- On a fiber of the runtime's executor: `run_main` polls its root fiber on
--- the calling thread, outside the context the parallel reads need, so the
--- program runs as the root's child; Ctrl-C interrupts and awaits it.
-supervised : Effect () WhyError HNil -> Effect () WhyError HNil
-supervised eff = effect!
-  let child = ~eff.fork();
-  ~child.join::<HNil>()
+-- What the command line asks for: the usage text, or the program. A bad
+-- command line is the program's typed `Usage` failure (exit 1), so this never
+-- gives main_code's `Err` (exit 2).
+invocation : &[String] -> Result (Invocation Options) String
+invocation args =
+  o = parse_args args
+  | o.help = Ok Invocation::Help
+  | _      = Ok $ Invocation::Run o
 
--- A failure as run_main prints it (`error: <this>`): the message, not Debug.
-pub data Failed
-  message (Box str)
-
-instance std::fmt::Debug Failed
-  fmt : &Self -> &mut std::fmt::Formatter -> std::fmt::Result
-  fmt it f = f.write_str (&it.message)
-
-failed : WhyError -> Failed
-failed e = Failed {
-  message = "vwhy: {e}".into_boxed_str (),
-}
-
--- The process.
+-- The process: id_effect_cli's main_code runs the program on the runtime's
+-- executor (the parallel reads want it) under run_main, a failure printed as
+-- its message.
 pub main_code : std::process::ExitCode
-main_code =
-  args = ((std::env::args ()).skip 1).collect () : Vec String
-  o    = parse_args $ &args
-  | o.help =
-    println! \-> "{USAGE}"
-    std::process::ExitCode::SUCCESS
-  | _      = id_effect_cli::run_main ((supervised $ program o).map_err failed) HNil (id_effect_cli::RunMainConfig::default ())
+main_code = id_effect_cli::main_code invocation (\o -> (program o).map_err $ Failed::prefixed "vwhy") USAGE
 
 @cfg test
 argv : Vec (&str) -> Vec String
