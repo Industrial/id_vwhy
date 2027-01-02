@@ -10,7 +10,7 @@
 
 import std::path::Path
 
-import id_effect::{Effect, HNil, fail, succeed, suspend, zip_par}
+import id_effect::{Effect, HNil, from_result, suspend, zip_par}
 import nix_store_core::db
 import nix_store_core::storepath::{STORE_PREFIX, full, hash_part_of, store_base}
 import rusqlite::Connection
@@ -36,12 +36,6 @@ pub errors WhyError
 pub data Target
   = ByPath String
   | ByName String
-
--- An effect for a computed result: the planned failure stays typed.
-pub lifted : given <A: Send + 'static, E: Send + 'static> Result A E -> Effect A E HNil
-lifted r =
-  | r is Ok a  = succeed a
-  | r is Err e = fail e
 
 -- The store path of a canonical path, if it is inside the store.
 store_path_of : &Path -> Option String
@@ -119,9 +113,9 @@ assembled root rows =
 pub closure_graph : String -> String -> Effect Graph WhyError HNil
 closure_graph db_path root =
   (d1, r1, r2) = (db_path.clone (), root.clone (), root.clone ())
-  members      = suspend $ move \-> lifted $ read_members d1 r1
-  edges        = suspend $ move \-> lifted $ read_edges db_path r2
-  (zip_par members edges).flat_map (move \rows -> lifted $ assembled root rows)
+  members      = suspend $ move \-> from_result $ read_members d1 r1
+  edges        = suspend $ move \-> from_result $ read_edges db_path r2
+  (zip_par members edges).flat_map (move \rows -> from_result $ assembled root rows)
 
 test "a path outside the store is refused, a missing one too"
   assert_eq! \-> (resolve "/").err ().map (\e -> e.to_string ()) \-> Some $ "not in the Nix store: /".to_string ()

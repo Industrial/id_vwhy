@@ -30,7 +30,7 @@ nix-store-core = { package = "id_vstore", version = "=0.3.1" }
 # than copied (GH-182 starts after GH-153 for that reason).
 vdiff = { package = "id_vdiff", version = "=0.1.2" }
 # The connection type nix-store-core's db opens; the same version.
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 # `--json`.
 serde_json = "1"
 
